@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Read the Robot Shell installer catalog and validate its LineageOS images."""
+"""Read the shared Robot Shell image manifest and validate its LineageOS images."""
 
 from compression import zstd
 from datetime import datetime
@@ -16,8 +16,8 @@ import tarfile
 
 IMAGES = ("system.img", "vendor.img")
 STAMP = "robot-lineage-version.txt"
-MANIFEST = "https://raw.githubusercontent.com/moto-blanc-dev/moto-blanc-installer/main/manifest.json"
 BASE = "https://blanc-ota.hcgstudio.com/robot-shell/moto-blanc/"
+MANIFEST = BASE + "manifest.json"
 VARIANTS = ("vanilla", "gapps")
 MAX_ARCHIVE = 4 << 30
 LIMITS = {"system.img": 6 << 30, "vendor.img": 1 << 30, STAMP: 4096}
@@ -80,7 +80,7 @@ def _checksum(digest):
     return digest.lower()
 
 
-def _filename(version, variant):
+def filename(version, variant):
     if variant not in VARIANTS or not re.fullmatch(r"23\.2-[0-9]{8}", version):
         raise ValueError("Invalid LineageOS version or variant")
     datetime.strptime(version, "23.2-%Y%m%d")
@@ -96,21 +96,21 @@ def release(manifest: Path | None, variant: str) -> dict:
     try:
         catalog = json.loads(content)
         if catalog["schema_version"] != 1:
-            raise ValueError("Unsupported installer catalog")
-        desktop, = (d for d in catalog["desktops"] if d["id"] == "robot-shell")
-        entry, = (e for e in desktop["android_variants"] if e["id"] == variant)
-        version = "23.2-" + entry["filename"].removesuffix(".tar.zst").split("-")[-1]
-        filename = _filename(version, variant)
-        if entry["filename"] != filename or entry["url"] != BASE + filename:
+            raise ValueError("Unsupported Android image manifest")
+        entry, = (e for e in catalog["android_variants"] if e["id"] == variant)
+        version = entry["version"]
+        name = filename(version, variant)
+        if entry["filename"] != name or entry["url"] != BASE + name:
             raise ValueError("Unexpected Android image URL or filename")
-        return dict(version=version, variant=variant, url=entry["url"], sha256=_checksum(entry["sha256"]))
+        images = {k: _checksum(entry["images"][k]) for k in IMAGES}
+        return dict(version=version, variant=variant, url=entry["url"],
+                    sha256=_checksum(entry["sha256"]), images=images)
     except (KeyError, TypeError, AttributeError, RecursionError) as exc:
-        raise ValueError("Invalid installer catalog") from exc
+        raise ValueError("Invalid Android image manifest") from exc
 
 
 def download(entry: dict, dest: Path):
-    filename = _filename(entry["version"], entry["variant"])
-    if entry["url"] != BASE + filename:
+    if entry["url"] != BASE + filename(entry["version"], entry["variant"]):
         raise ValueError("Unexpected Android image URL")
     limit = min(MAX_ARCHIVE, _free(dest.parent))
     if limit <= 0:
@@ -182,7 +182,7 @@ def unpack(path: Path, dest: Path, sha256: str) -> dict:
     data = _stamp(dest)
     if data.get("build_type") != "user":
         raise ValueError("Incorrect Android build type")
-    _filename(data.get("version", ""), data.get("variant"))
+    filename(data.get("version", ""), data.get("variant"))
     allowed = {"device", "variant", "version", "build_type", *IMAGES}
     if data["variant"] == "gapps":
         allowed.add("gapps")

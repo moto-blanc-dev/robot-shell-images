@@ -99,8 +99,7 @@ def activate(store):
         return
 
     obsolete = store.previous
-    store.save(dict(previous=name, sha256=pending["sha256"],
-                    previous_sha256=store.state.get("sha256")))
+    store.save({"previous": name})
     if obsolete and obsolete != name:
         shutil.rmtree(store.slot(obsolete), ignore_errors=True)
     print("Android images activated. Previous images retained for rollback.")

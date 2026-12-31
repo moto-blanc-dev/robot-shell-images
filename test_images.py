@@ -146,10 +146,14 @@ class ImageTests(unittest.TestCase):
     def test_rebuild_and_downgrade(self):
         self.stage()
         self.reboot()
-        entry = dict(version=NEW, variant="vanilla", sha256="b" * 64)
+        current = archive.metadata(self.store.live)
+        hashes = {k: current[k] for k in archive.IMAGES}
+        entry = dict(version=NEW, variant="vanilla", images=hashes, sha256="b" * 64)
         self.assertFalse(self.store.available(entry))
         self.assertTrue(self.store.available(entry, reinstall=True))
-        self.assertTrue(self.store.available({**entry, "sha256": "a" * 64}))
+        self.assertFalse(self.store.available({**entry, "sha256": "a" * 64}))
+        rebuilt = {**hashes, "vendor.img": "a" * 64}
+        self.assertTrue(self.store.available({**entry, "images": rebuilt}))
         self.assertFalse(self.store.available({**entry, "version": OLD}, reinstall=True))
 
     def test_incomplete_init_restores_previous_pair(self):

@@ -96,12 +96,12 @@ class Store:
         self.root.mkdir(exist_ok=True, mode=0o755)
         sync_dir(self.root.parent)
 
-    def queue(self, name, info, digest):
+    def queue(self, name, info):
         slot = self.slot(name)
         check_directory(slot)
         sync_dir(slot)
         pending = dict(slot=name, original=self.live.stat().st_ino, target=slot.stat().st_ino,
-                       boot=BOOT_ID.read_text().strip(), sha256=digest, metadata=info)
+                       boot=BOOT_ID.read_text().strip(), metadata=info)
         self.save({**self.state, "pending": pending, "error": None})
         print(f"Staged {describe(info)}. Reboot Linux to apply. The current session is unchanged.")
 
@@ -123,8 +123,10 @@ class Store:
             info = archive.unpack(path, slot, digest)
             if info["variant"] != variant or (entry and info["version"] != entry["version"]):
                 raise ValueError("Image does not match selected variant or release")
+            if entry and any(info[k] != entry["images"][k] for k in archive.IMAGES):
+                raise ValueError("Image checksums do not match the published release")
             slot.chmod(0o755)
-            self.queue(name, info, digest.lower())
+            self.queue(name, info)
         finally:
             download.unlink(missing_ok=True)
             if not self.pending:
@@ -135,7 +137,7 @@ class Store:
             raise ValueError("No previous images to restore")
         self.prepare()
         info = archive.verify(self.slot(self.previous))
-        self.queue(self.previous, info, self.state.get("previous_sha256"))
+        self.queue(self.previous, info)
 
     def cancel(self):
         if not self.pending:
@@ -159,11 +161,10 @@ class Store:
             print("Installed version is newer. Use a trusted local archive for a downgrade.")
             return False
         if not reinstall and version == entry["version"] and current.get("variant") == entry["variant"]:
-            digest = self.state.get("sha256")
-            if not digest or digest == entry["sha256"]:
-                print("Already on this version." if digest else
-                      "Same version, original archive digest unknown. Use update --reinstall for a rebuild.")
+            if all(current.get(k) == entry["images"][k] for k in archive.IMAGES):
+                print("Already on this version.")
                 return False
+            print("New build available for this version.")
         return True
 
 
@@ -192,13 +193,13 @@ def main():
     subs.add_parser("verify", help="verify installed image checksums")
     subs.add_parser("rollback", help="restore the previous pair on next boot")
     subs.add_parser("cancel", help="cancel a pending update or rollback")
-    check = subs.add_parser("check", help="check the Robot Shell installer manifest")
+    check = subs.add_parser("check", help="check the Robot Shell image manifest")
     update = subs.add_parser("update", help="download and stage a release for the next Linux boot")
     local = subs.add_parser("install", help="stage a trusted local .tar.zst for the next Linux boot")
     for p in (check, update, local):
         p.add_argument("--variant", choices=archive.VARIANTS, help="default: installed variant")
     for p in (check, update):
-        p.add_argument("--manifest", type=Path, help="use a trusted local installer manifest")
+        p.add_argument("--manifest", type=Path, help="use a trusted local image manifest")
     update.add_argument("--reinstall", action="store_true", help="allow reinstalling the same build")
     local.add_argument("file", type=Path)
     local.add_argument("--sha256", required=True, help="expected archive SHA-256")

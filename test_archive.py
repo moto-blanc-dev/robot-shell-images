@@ -12,6 +12,7 @@ import unittest
 from unittest.mock import patch
 
 import archive
+import generate_manifest
 
 
 def sha(data):
@@ -32,9 +33,9 @@ class ArchiveTests(unittest.TestCase):
         self.fields.update({name: sha(data) for name, data in self.images.items()})
         filename = "lineage-23.2-moto-blanc-vanilla-20261231.tar.zst"
         self.entry = dict(id="vanilla", filename=filename, url=archive.BASE + filename,
-                          sha256="a" * 64)
-        self.catalog = dict(schema_version=1, device="moto-blanc", desktops=[
-            dict(id="robot-shell", android_variants=[self.entry])])
+                          version=self.fields["version"], sha256="a" * 64,
+                          images={k: self.fields[k] for k in archive.IMAGES})
+        self.catalog = dict(schema_version=1, android_variants=[self.entry])
 
     def pack(self, *, first="system.img", kind=tarfile.REGTYPE, extra=False, suffix=""):
         stamp = "".join(f"{k}={v}\n" for k, v in self.fields.items()) + suffix
@@ -106,9 +107,25 @@ class ArchiveTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             archive.unpack(self.root / "pipe", self.out, "0" * 64)
 
+    def test_catalog_generation_and_consumption(self):
+        paths = []
+        for variant in archive.VARIANTS:
+            self.fields["variant"] = variant
+            self.src = self.root / archive.filename(self.fields["version"], variant)
+            Path(str(self.src) + ".sha256").write_text(self.pack() + "  " + self.src.name)
+            paths.append(self.src)
+        with self.assertRaises(ValueError):
+            generate_manifest.generate([paths[0], paths[0]])
+        catalog = self.root / "manifest.json"
+        catalog.write_text(json.dumps(generate_manifest.generate(paths)))
+        for variant in archive.VARIANTS:
+            result = archive.release(catalog, variant)
+            self.assertEqual(result["variant"], variant)
+            self.assertEqual(result["images"], self.entry["images"])
+
     def test_catalog_validation(self):
         for key, value in (("url", "https://example.org/other"), ("filename", "../other"),
-                           ("sha256", "0"), ("id", "gapps")):
+                           ("sha256", "0"), ("images", {}), ("id", "gapps"), ("version", "23.2-20261230")):
             with self.subTest(key=key), patch.dict(self.entry, {key: value}):
                 self.src.write_text(json.dumps(self.catalog))
                 with self.assertRaises(ValueError):
@@ -119,6 +136,7 @@ class ArchiveTests(unittest.TestCase):
         run.return_value.stdout = json.dumps(self.catalog).encode()
         entry = archive.release(None, "vanilla")
         self.assertEqual(entry["version"], "23.2-20261231")
+        self.assertEqual(run.call_args.args[0][-1], archive.BASE + "manifest.json")
         with patch("archive.sys.stderr.isatty", return_value=True):
             archive.download(entry, self.src)
         self.assertIn("--progress-bar", run.call_args.args[0])

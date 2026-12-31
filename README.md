@@ -19,9 +19,9 @@ robot-images check
 sudo robot-images update
 ```
 
-`status` 显示已安装、待生效、可回滚的版本和最近一次更新失败的原因。`verify` 读取整套镜像，按版本文件核对两份 SHA-256。`check` 和 `update` 使用[安装器清单](https://raw.githubusercontent.com/moto-blanc-dev/moto-blanc-installer/main/manifest.json)。默认跟随已装的 Vanilla 或 GApps 分支。可用 `--manifest /path/to/manifest.json` 指定可信的本地清单。
+`status` 显示已安装、待生效、可回滚的版本和最近一次更新失败的原因。`verify` 读取整套镜像，按版本文件核对两份 SHA-256。`check` 和 `update` 读取与安装器共用的 [R2 镜像清单](https://blanc-ota.hcgstudio.com/robot-shell/moto-blanc/manifest.json)。默认跟随已装的 Vanilla 或 GApps 分支。可用 `--manifest /path/to/manifest.json` 指定可信的本地清单。
 
-- 清单中的同日构建可能发生变化。首次接管安装器的镜像时没有原压缩包摘要，如需重装同日构建请用 `sudo robot-images update --reinstall`。此后会自动比较已记录的压缩包摘要。
+- 同一日期的构建按 system 和 vendor 摘要区分。两份摘要都相同时跳过下载，仍需重装可使用 `sudo robot-images update --reinstall`。
 - 需要切换分支时先备份 Android 数据，再显式指定 `sudo robot-images update --variant gapps` 或 `--variant vanilla`。安装不同分支或回退系统可能导致已有应用和数据不兼容。
 - 离线安装使用 `sudo robot-images install /path/to/image.tar.zst --sha256 "$SHA256"`。请从可信发布清单取得完整摘要。该命令允许安装较旧构建。分支与当前不同时需指定 `--variant`。
 - 安装前请预留压缩包和解包后镜像所需的空间，当前发布版建议至少 4 GiB。已保存的上一版本会保留到下次切换成功。
@@ -43,10 +43,9 @@ sudo robot-images rollback
 
 命令只管理 `/usr/share/waydroid-extra/images` 下的 `system.img`、`vendor.img` 和 `robot-lineage-version.txt`。此包不管理通用 Waydroid OTA 目录或系统分区。
 
-下载来源限于安装器所用的 HTTPS 发布路径。校验以清单提供的 SHA-256 为准，发布清单本身依赖 HTTPS 和上游仓库的可信度。暂存目录和事务记录保存在同一文件系统的 `.robot-shell-images` 内。切换要求文件系统支持原子目录交换，安装器默认的 ext4 支持该操作。
+下载来源限于安装器所用的 HTTPS 发布路径。校验以清单提供的 SHA-256 为准，发布清单本身依赖 HTTPS 和 R2 存储桶的可信度。暂存目录和事务记录保存在同一文件系统的 `.robot-shell-images` 内。切换要求文件系统支持原子目录交换，安装器默认的 ext4 支持该操作。
 
 systemd 配置随包安装，无需单独启用服务。`robot-waydroid-init.service` 在新一次 Linux 启动时检查容器与挂载状态，复核待安装镜像，原子交换目录，然后以 `--no-restart` 调用现有配置程序。配置子进程无法通过系统总线提前唤起容器。初始化限时 90 秒，整个服务限时 5 分钟。只有初始化成功后，容器和桌面才能继续启动。若在目录交换后、提交前断电，下次启动会识别原目录并恢复。
-
 
 ## 构建与测试
 
@@ -56,3 +55,12 @@ systemd 配置随包安装，无需单独启用服务。`robot-waydroid-init.ser
 make check
 make install DESTDIR="$(mktemp -d)"
 ```
+
+## 发布 Android 镜像
+
+每个分支只保留一条最新记录。更新工具和安装器都直接读取同一份 R2 清单。GitHub 仓库只维护代码、安装选项和生成工具。
+
+1. 准备 Vanilla 和 GApps 两个 `.tar.zst` 文件及各自的 `.sha256`。
+2. 运行 `python3 generate_manifest.py "$VANILLA" "$GAPPS" -o manifest.json`。生成器按顺序解包并验证两套镜像，临时目录需容纳较大的一套。
+3. 先将归档上传至 `blanc-ota/robot-shell/moto-blanc/`，从公开地址核对两个文件的大小和 SHA-256。
+4. 最后上传 `manifest.json` 到同一目录，设置 `Cache-Control: no-cache, max-age=0, must-revalidate`。无需同步修改安装器或发布 Linux 软件包。
